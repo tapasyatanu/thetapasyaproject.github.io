@@ -41,7 +41,7 @@
   .nav nav a:hover { color: #fff; }
 
   /* ---------- Opening: scroll-driven ---------- */
-  .intro { position: relative; height: 260vh; }
+  .intro { position: relative; height: 300vh; }
   .stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
   .stage > * { position: absolute; will-change: transform, opacity; }
   .photo { inset: 0; opacity: 0; }
@@ -51,6 +51,12 @@
   .corner.tl { border-left-width: 1.5px; border-top-width: 1.5px; }
   .corner.br { border-right-width: 1.5px; border-bottom-width: 1.5px; }
   .orb { left: 0; top: 0; width: 16px; height: 16px; }
+  .act { left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .act .bloom { animation: bloom 1.8s var(--ease) both; }
+  .act .spin { animation: spin 40s linear infinite; }
+  .act .petal { mix-blend-mode: screen; }
+  @keyframes bloom { from { opacity: 0; transform: scale(.4) rotate(-40deg); } to { opacity: 1; transform: none; } }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .orb i, .pop, .rec, .mini .d { display: block; border-radius: 50%; background: var(--orb); }
   .orb i { width: 100%; height: 100%; position: relative; animation: pulse 2.2s ease-in-out infinite; }
   .orb i::after { content: ""; position: absolute; inset: -140%; border-radius: 50%;
@@ -146,6 +152,10 @@
 const SITE = {
   tagline: "In search of that one photograph.",
 
+  // The shape that folds into the ball when the page opens.
+  // Available: "flower". Ask Claude for new seasonal ones (snowflake, diya, kite…).
+  theme: "flower",
+
   // Where your photos live on GitHub. The site reads this folder by itself:
   // just upload photos into it — no need to list them anywhere.
   //   • Name files so newer ones sort later, e.g. tapasya-0001.jpg, tapasya-0002.jpg
@@ -227,6 +237,7 @@ let PHOTOS = [
     <div class="corner tl" id="ctl"></div>
     <div class="corner br" id="cbr"></div>
     <div class="orb" id="orb"><i></i></div>
+    <svg class="act" id="act" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
     <span class="pop" id="pop"></span>
     <div class="tagline" id="tag"></div>
     <div class="hint" id="hint">scroll</div>
@@ -266,7 +277,7 @@ $('gTitle').textContent = SITE.galleryTitle;
 $('endTitle').textContent = SITE.endTitle;
 $('endText').textContent = SITE.endText;
 if (SITE.contact) { $('contact').href = SITE.contact; $('contact').textContent = SITE.contactLabel; } else $('contact').remove();
-$('copy').textContent = `© ${new Date().getFullYear()} Tapasyatanu Dash`;
+$('copy').textContent = '© 2026 Tapasyatanu Dash';
 SITE.story.forEach(([line, cls]) => {
   const p = document.createElement('p'); p.textContent = line; if (cls) p.className = cls; $('story').appendChild(p);
 });
@@ -278,9 +289,40 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const back = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+/* ---------- Themes ----------
+   Each theme draws into a 200×200 box centred on the ball and returns update(t):
+   t = 0 → fully open, t = 1 → completely folded into the ball.
+   To add a seasonal theme, add another entry here and set SITE.theme to its name. */
+const THEMES = {
+  flower(svg) {
+    const defs = el('defs', {}, svg);
+    const grad = (id, stops) => { const g = el('linearGradient', { id, x1: 0, y1: 1, x2: 0, y2: 0 }, defs); stops.forEach(([o, c]) => el('stop', { offset: o, 'stop-color': c }, g)); };
+    grad('petalOuter', [[0, '#ffcf3f'], [.45, '#ff5ea8'], [1, '#c44dff']]);
+    grad('petalInner', [[0, '#fff3a6'], [.5, '#ffcf3f'], [1, '#ff5ea8']]);
+    const bloom = el('g', { class: 'bloom' }, svg), spin = el('g', { class: 'spin' }, bloom);
+    const shape = 'M0 0 C 14 -24, 17 -64, 0 -94 C -17 -64, -14 -24, 0 0 Z';
+    const ring = (n, size, fill, offset, op) => Array.from({ length: n }, (_, i) => ({
+      node: el('path', { d: shape, fill: `url(#${fill})`, opacity: op, class: 'petal' }, spin),
+      angle: offset + i * 360 / n, size }));
+    const outer = ring(14, 1, 'petalOuter', 0, .75), inner = ring(14, .62, 'petalInner', 360 / 28, .65);
+    return t => {
+      // petals curl inwards and spiral into the centre; inner ring closes first
+      for (const [list, speed, twist] of [[outer, 1, 110], [inner, 1.35, 150]]) {
+        const k = clamp(t * speed), sy = list[0].size * (1 - k * .94), sx = list[0].size * (1 - k * .97) * (1 - k * .4);
+        list.forEach(p => p.node.setAttribute('transform', `rotate(${p.angle + k * twist}) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`));
+      }
+      spin.style.opacity = 1 - seg(t, .78, 1);
+    };
+  },
+  none() { return () => {}; },
+};
 
 const intro = $('top'), stage = $('stage'), title = $('title'), photo = $('photo');
-const ctl = $('ctl'), cbr = $('cbr'), orb = $('orb'), pop = $('pop'), tag = $('tag'), hint = $('hint'), nav = $('nav');
+const ctl = $('ctl'), cbr = $('cbr'), orb = $('orb'), pop = $('pop'), tag = $('tag'), hint = $('hint'), nav = $('nav'), actEl = $('act');
+const act = (THEMES[SITE.theme] || THEMES.none)(actEl);
 let L = {};   // layout in px, recomputed on resize
 
 function layout() {
@@ -296,55 +338,71 @@ function layout() {
     closed: { x1: cx - M / 2, y1: cy - M / 2, x2: cx + M / 2, y2: cy + M / 2, len: M * .42, t: 1.5 },
     orb: M * .2,
     popD: Math.max(7, GEO.D * k),
+    act: M * 3.2,                                           // size of the flower
   };
+  const s = L.orb * .9;                                     // corners start hidden behind the ball
+  L.hidden = { x1: cx - s / 2, y1: cy - s / 2, x2: cx + s / 2, y2: cy + s / 2, len: s * .45, t: 1.2 };
   L.popX = L.open.x2 + GEO.gap * k; L.popY = L.open.y2 - L.open.t / 2 - L.popD / 2;
   title.style.marginLeft = `${-tw / 2}px`; title.style.marginTop = `${-th / 2}px`;
   orb.style.width = orb.style.height = `${L.orb}px`;
   pop.style.width = pop.style.height = `${L.popD}px`;
+  actEl.style.width = actEl.style.height = `${L.act}px`;
+  actEl.style.transform = `translate(${cx - L.act / 2}px, ${cy - L.act / 2}px)`;
   tag.style.top = `${L.open.y2 + Math.max(28, 40 * k * 1.2)}px`;
   frame();
 }
 
-function frame() {
-  let p = reduced ? .66 : clamp(-intro.getBoundingClientRect().top / (intro.offsetHeight - L.H));
+const mix = (a, b, t) => ({ x1: lerp(a.x1, b.x1, t), y1: lerp(a.y1, b.y1, t), x2: lerp(a.x2, b.x2, t), y2: lerp(a.y2, b.y2, t), len: lerp(a.len, b.len, t), t: lerp(a.t, b.t, t) });
 
-  // 1. Frame opens (0.04 → 0.46)
-  const o = ease(seg(p, .04, .46)), c = L.closed, f = L.open;
-  const x1 = lerp(c.x1, f.x1, o), y1 = lerp(c.y1, f.y1, o), x2 = lerp(c.x2, f.x2, o), y2 = lerp(c.y2, f.y2, o);
-  const len = lerp(c.len, f.len, o), t = lerp(c.t, f.t, o);
-  for (const [el, x, y] of [[ctl, x1, y1], [cbr, x2 - len, y2 - len]]) {
-    el.style.width = el.style.height = `${len}px`;
-    el.style.borderWidth = '0'; el.style[el === ctl ? 'borderLeftWidth' : 'borderRightWidth'] = `${t}px`;
-    el.style[el === ctl ? 'borderTopWidth' : 'borderBottomWidth'] = `${t}px`;
-    el.style.transform = `translate(${x}px, ${y}px)`;
+function frame() {
+  const p = reduced ? .7 : clamp(-intro.getBoundingClientRect().top / (intro.offsetHeight - L.H));
+
+  // 0. The theme (flower) folds into the ball (0.02 → 0.22)
+  const fold = ease(seg(p, .02, .22));
+  act(fold);
+  actEl.style.opacity = 1 - seg(p, .18, .24);
+  const ball = lerp(.55, 1, fold);                          // the ball is the flower's heart, and grows as it closes
+
+  // 1. Corners fade in from behind the ball (0.2 → 0.32), then open out around the title (0.32 → 0.56)
+  const a = ease(seg(p, .2, .32)), o = ease(seg(p, .32, .56));
+  const b = mix(mix(L.hidden, L.closed, a), L.open, o);
+  for (const [node, x, y] of [[ctl, b.x1, b.y1], [cbr, b.x2 - b.len, b.y2 - b.len]]) {
+    node.style.width = node.style.height = `${b.len}px`;
+    node.style.borderWidth = '0';
+    node.style[node === ctl ? 'borderLeftWidth' : 'borderRightWidth'] = `${b.t}px`;
+    node.style[node === ctl ? 'borderTopWidth' : 'borderBottomWidth'] = `${b.t}px`;
+    node.style.transform = `translate(${x}px, ${y}px)`;
   }
 
-  // 2. Photo fades in inside the opening frame (0.08 → 0.45)
-  const ph = ease(seg(p, .08, .45));
+  // 2. Photo fades in inside the opening frame (0.32 → 0.56)
+  const ph = ease(seg(p, .32, .56));
   photo.style.opacity = ph;
   photo.style.transform = `scale(${lerp(1.14, 1, ph)})`;
 
-  // 3. Dot grows and melts into the title (0.12 → 0.42)
-  const m = seg(p, .12, .42);
-  orb.style.opacity = 1 - ease(m);
-  orb.style.transform = `translate(${L.cx - L.orb / 2}px, ${L.cy - L.orb / 2}px) scale(${1 + ease(m) * 7})`;
-  const ti = ease(seg(p, .22, .46));
-  title.style.opacity = ti;
+  // 3. Ball grows and melts into the title (0.34 → 0.52)
+  const m = ease(seg(p, .34, .52));
+  orb.style.opacity = 1 - m;
+  orb.style.transform = `translate(${L.cx - L.orb / 2}px, ${L.cy - L.orb / 2}px) scale(${ball * (1 + m * 7)})`;
+  const ti = ease(seg(p, .42, .58));
   title.style.transform = `scale(${lerp(.9, 1, ti)})`;
 
-  // 4. A small dot pops out past the corner — the logo (0.48 → 0.6)
-  pop.style.transform = `translate(${L.popX}px, ${L.popY}px) scale(${back(seg(p, .48, .6)) * (seg(p, .48, .6) > 0 ? 1 : 0)})`;
+  // 4. A small dot pops out past the corner — the logo (0.58 → 0.68)
+  const pp = seg(p, .58, .68);
+  pop.style.transform = `translate(${L.popX}px, ${L.popY}px) scale(${pp > 0 ? back(pp) : 0})`;
 
-  // 5. Tagline (0.56 → 0.68)
-  tag.style.opacity = ease(seg(p, .56, .68));
-  tag.style.transform = `translateY(${lerp(12, 0, ease(seg(p, .56, .68)))}px)`;
+  // 5. Tagline (0.64 → 0.74)
+  const tg = ease(seg(p, .64, .74));
+  tag.style.transform = `translateY(${lerp(12, 0, tg)}px)`;
 
-  // 6. Everything fades out into the story (0.8 → 1)
-  const out = 1 - ease(seg(p, .8, 1));
-  for (const el of [ctl, cbr, title, tag]) el.style.opacity = (el === title ? ti : el === tag ? +tag.style.opacity : 1) * out;
-  pop.style.opacity = out; photo.style.opacity = ph * out;
+  // 6. Everything fades out into the story (0.84 → 1)
+  const out = 1 - ease(seg(p, .84, 1));
+  ctl.style.opacity = cbr.style.opacity = a * out;
+  title.style.opacity = ti * out;
+  tag.style.opacity = tg * out;
+  pop.style.opacity = out;
+  photo.style.opacity = ph * out;
 
-  hint.style.opacity = reduced ? 0 : 1 - seg(p, 0, .05);
+  hint.style.opacity = reduced ? 0 : 1 - seg(p, 0, .04);
   nav.classList.toggle('show', reduced ? window.scrollY > L.H * .6 : p >= 1);
 }
 
