@@ -10,6 +10,11 @@
 <link rel="icon" href="brand/favicon-32.png?v=2" sizes="32x32">
 <link rel="icon" href="brand/favicon-48.png?v=2" sizes="48x48">
 <link rel="apple-touch-icon" href="brand/apple-touch-icon.png?v=2">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="tapasya">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -30,7 +35,7 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   /* ---------- Nav (appears after the opening) ---------- */
-  .nav { position: fixed; inset: 0 0 auto 0; z-index: 10; height: 62px;
+  .nav { position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(62px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top);
          background: rgba(22,22,23,.72); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
          border-bottom: 1px solid rgba(255,255,255,.06);
          transform: translateY(-100%); transition: transform .5s var(--ease); }
@@ -126,11 +131,21 @@
   .lb .prev { left: 20px; top: 50%; transform: translateY(-50%); }
   .lb .next { right: 20px; top: 50%; transform: translateY(-50%); }
   .lb .num { position: absolute; top: 32px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--grey); pointer-events: none; }
+  /* phones: edge to edge, buttons appear on tap */
+  .lb.m { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .lb.m img { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; object-fit: contain; border-radius: 0; }
+  .lb.m img.rot { position: absolute; left: 50%; top: 50%; width: 100vh; width: 100dvh; height: 100vw; transform: translate(-50%, -50%) rotate(90deg); }
+  .lb.m .cap, .lb.m .num, .lb.m .close { opacity: 0; transition: opacity .3s; pointer-events: none; }
+  .lb.m.ui .cap, .lb.m.ui .num, .lb.m.ui .close { opacity: 1; pointer-events: auto; }
+  .lb.m .cap { position: absolute; left: 0; right: 0; bottom: calc(20px + env(safe-area-inset-bottom)); margin: 0; text-align: center; color: #ddd; text-shadow: 0 1px 8px #000; }
+  .lb.m .num { top: calc(24px + env(safe-area-inset-top)); color: #ccc; text-shadow: 0 1px 8px #000; }
+  .lb.m .close { top: calc(12px + env(safe-area-inset-top)); right: 12px; background: rgba(0,0,0,.45); }
+  .lb.m .prev, .lb.m .next { display: none; }
 
   @media (max-width: 734px) {
     :root { --row: 180px; --gap: 6px; --radius: 12px; }
     .nav nav a { margin-left: 18px; }
-    .nav { height: 52px; } .nav .brand img { height: 28px; }
+    .nav { height: calc(52px + env(safe-area-inset-top)); } .nav .brand img { height: 28px; }
     .title { width: 68vw; }
     .lb .prev, .lb .next { display: none; }
     .tile::before, .tile::after { display: none; }
@@ -481,32 +496,69 @@ document.addEventListener('dragstart', e => { if (e.target.tagName === 'IMG') e.
 
 /* ---------- Lightbox ---------- */
 const lb = $('lb'), lbImg = $('lbImg');
-let cur = 0;
+let cur = 0, uiTimer = null;
+const phone = () => matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 600;
+
+// On phones: edge to edge, and landscape photos turn sideways when the phone is upright
+function fit() {
+  if (!lb.classList.contains('open')) return;
+  const m = phone(), r = (lbImg.naturalWidth / lbImg.naturalHeight) || 1;
+  lb.classList.toggle('m', m);
+  lbImg.classList.toggle('rot', m && innerHeight > innerWidth && r > 1.05);
+}
+function flashUI() { lb.classList.add('ui'); clearTimeout(uiTimer); uiTimer = setTimeout(() => lb.classList.remove('ui'), 2500); }
+
 function show(i) {
+  const opening = !lb.classList.contains('open');
   cur = (i + PHOTOS.length) % PHOTOS.length;
   const p = PHOTOS[cur];
   lbImg.classList.add('fading');
-  const pre = new Image(); pre.onload = () => { lbImg.src = p.src; lbImg.classList.remove('fading'); }; pre.src = p.src;
+  const pre = new Image(); pre.onload = () => { lbImg.src = p.src; fit(); lbImg.classList.remove('fading'); }; pre.src = p.src;
   $('lbCap').textContent = p.caption || '';
   $('num').textContent = `${cur + 1} of ${PHOTOS.length}`;
   lb.classList.add('open'); lb.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
   new Image().src = PHOTOS[(cur + 1) % PHOTOS.length].src;
+  fit();
+  if (opening && phone()) {
+    flashUI();
+    const d = document.documentElement;                      // Android: hide the browser bars too
+    if (d.requestFullscreen && !document.fullscreenElement) d.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
 }
-function hide() { lb.classList.remove('open'); lb.setAttribute('aria-hidden', 'true'); document.body.style.overflow = ''; }
-lb.querySelector('.close').onclick = hide;
+function hide() {
+  lb.classList.remove('open', 'ui'); lb.setAttribute('aria-hidden', 'true'); document.body.style.overflow = '';
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+}
+lb.querySelector('.close').onclick = e => { e.stopPropagation(); hide(); };
 lb.querySelector('.prev').onclick = e => { e.stopPropagation(); show(cur - 1); };
 lb.querySelector('.next').onclick = e => { e.stopPropagation(); show(cur + 1); };
-lb.onclick = e => { if (e.target === lb) hide(); };
+lb.onclick = e => { if (!lb.classList.contains('m') && e.target === lb) hide(); };
+addEventListener('resize', fit);
+addEventListener('orientationchange', () => setTimeout(fit, 150));
 document.addEventListener('keydown', e => {
   if (!lb.classList.contains('open')) return;
   if (e.key === 'Escape') hide();
   if (e.key === 'ArrowLeft') show(cur - 1);
   if (e.key === 'ArrowRight') show(cur + 1);
 });
-let x0 = null;
-lb.addEventListener('touchstart', e => x0 = e.touches[0].clientX, { passive: true });
-lb.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) show(cur + (dx < 0 ? 1 : -1)); x0 = null; });
+
+// Touch: swipe sideways for next/previous, swipe down to close, tap to show/hide the buttons.
+// When a photo is turned sideways, "sideways" and "down" are measured the way you're holding the phone.
+let t0 = null;
+lb.addEventListener('touchstart', e => { const t = e.touches[0]; t0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
+lb.addEventListener('touchend', e => {
+  if (!t0) return;
+  const t = e.changedTouches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y; t0 = null;
+  if (e.target.closest('.btn')) return;
+  const rot = lbImg.classList.contains('rot');
+  const along = rot ? dy : dx, down = rot ? -dx : dy;
+  if (Math.abs(along) > 50 && Math.abs(along) > Math.abs(down)) return show(cur + (along < 0 ? 1 : -1));
+  if (down > 90 && Math.abs(down) > Math.abs(along)) return hide();
+  if (lb.classList.contains('m') && Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+    lb.classList.contains('ui') ? lb.classList.remove('ui') : flashUI();
+  }
+});
 </script>
 </body>
 </html>
